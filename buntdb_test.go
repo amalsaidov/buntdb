@@ -2958,3 +2958,45 @@ func TestIssue112(t *testing.T) {
 		return err
 	})
 }
+
+func TestLoadMalformed(t *testing.T) {
+	// Each input is a crafted append-only log line that must be rejected
+	// with ErrInvalid rather than panicking or being silently accepted.
+	tests := []struct {
+		name string
+		data string
+	}{
+		{
+			name: "one-byte command name",
+			data: "*3\r\n$1\r\nS\r\n$1\r\nk\r\n$1\r\nv\r\n",
+		},
+		{
+			name: "two-byte command name",
+			data: "*2\r\n$2\r\nDE\r\n$1\r\nk\r\n",
+		},
+		{
+			name: "empty command name",
+			data: "*1\r\n$0\r\n\r\n",
+		},
+		{
+			name: "part size overflows int",
+			data: "*3\r\n$3\r\nset\r\n$9223372036854775808\r\n",
+		},
+		{
+			name: "command count overflows int",
+			data: "*9223372036854775808\r\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, err := Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := db.Load(strings.NewReader(tt.data)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected ErrInvalid, got %v", err)
+			}
+		})
+	}
+}

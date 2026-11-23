@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"sort"
@@ -863,6 +864,10 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 				if line[i] < '0' || line[i] > '9' {
 					return totalSize, ErrInvalid
 				}
+				if n > (math.MaxInt-9)/10 {
+					// number would overflow int
+					return totalSize, ErrInvalid
+				}
 				n = n*10 + int(line[i]-'0')
 			}
 		}
@@ -893,6 +898,10 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 					if line[i] < '0' || line[i] > '9' {
 						return totalSize, ErrInvalid
 					}
+					if n > (math.MaxInt-9)/10 {
+						// number would overflow int
+						return totalSize, ErrInvalid
+					}
 					n = n*10 + int(line[i]-'0')
 				}
 			}
@@ -918,6 +927,12 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 
 		if len(parts) == 0 {
 			continue
+		}
+		// The shortest valid command name ("set"/"del") is three bytes, so
+		// anything shorter is invalid. This also guards the parts[0][1] and
+		// parts[0][2] index accesses in the command dispatch below.
+		if len(parts[0]) < 3 {
+			return totalSize, ErrInvalid
 		}
 		if (parts[0][0] == 's' || parts[0][0] == 'S') &&
 			(parts[0][1] == 'e' || parts[0][1] == 'E') &&
