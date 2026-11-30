@@ -2958,3 +2958,38 @@ func TestIssue112(t *testing.T) {
 		return err
 	})
 }
+
+// TestLoadMalformedDoesNotPanic verifies that readLoad returns an error instead
+// of panicking on crafted or corrupted append-only files. See issue #125.
+func TestLoadMalformedDoesNotPanic(t *testing.T) {
+	cases := []struct {
+		name string
+		data string
+	}{
+		{"one-byte SET command name", "*3\r\n$1\r\nS\r\n$1\r\nk\r\n$1\r\nv\r\n"},
+		{"two-byte DEL command name", "*2\r\n$2\r\nDE\r\n$1\r\nk\r\n"},
+		{"empty command name", "*1\r\n$0\r\n\r\n"},
+		{"part size overflows int", "*3\r\n$3\r\nset\r\n$9223372036854775808\r\n"},
+		{"command count overflows int", "*9223372036854775808\r\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			err = func() (err error) {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("Load panicked on malformed input: %v", r)
+					}
+				}()
+				return db.Load(strings.NewReader(tc.data))
+			}()
+			if err == nil {
+				t.Fatal("expected an error for malformed input, got nil")
+			}
+		})
+	}
+}

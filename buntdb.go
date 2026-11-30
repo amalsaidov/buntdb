@@ -24,6 +24,10 @@ import (
 	"github.com/tidwall/rtred"
 )
 
+// maxInt is the largest value an int can hold on the current platform. It is
+// used to guard the RESP length parsers in readLoad against integer overflow.
+const maxInt = int(^uint(0) >> 1)
+
 var (
 	// ErrTxNotWritable is returned when performing a write operation on a
 	// read-only transaction.
@@ -863,6 +867,10 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 				if line[i] < '0' || line[i] > '9' {
 					return totalSize, ErrInvalid
 				}
+				if n > (maxInt-int(line[i]-'0'))/10 {
+					// the part count overflows int
+					return totalSize, ErrInvalid
+				}
 				n = n*10 + int(line[i]-'0')
 			}
 		}
@@ -893,6 +901,12 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 					if line[i] < '0' || line[i] > '9' {
 						return totalSize, ErrInvalid
 					}
+					// reserve room for the trailing "\r\n" so that the
+					// n+2 used below as a slice bound cannot overflow
+					if n > (maxInt-2-int(line[i]-'0'))/10 {
+						// the part size overflows int
+						return totalSize, ErrInvalid
+					}
 					n = n*10 + int(line[i]-'0')
 				}
 			}
@@ -919,7 +933,8 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 		if len(parts) == 0 {
 			continue
 		}
-		if (parts[0][0] == 's' || parts[0][0] == 'S') &&
+		if len(parts[0]) == 3 &&
+			(parts[0][0] == 's' || parts[0][0] == 'S') &&
 			(parts[0][1] == 'e' || parts[0][1] == 'E') &&
 			(parts[0][2] == 't' || parts[0][2] == 'T') {
 			// SET
@@ -960,7 +975,8 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 			} else {
 				db.insertIntoDatabase(&dbItem{key: parts[1], val: parts[2]})
 			}
-		} else if (parts[0][0] == 'd' || parts[0][0] == 'D') &&
+		} else if len(parts[0]) == 3 &&
+			(parts[0][0] == 'd' || parts[0][0] == 'D') &&
 			(parts[0][1] == 'e' || parts[0][1] == 'E') &&
 			(parts[0][2] == 'l' || parts[0][2] == 'L') {
 			// DEL
@@ -968,7 +984,8 @@ func (db *DB) readLoad(rd io.Reader, modTime time.Time) (n int64, err error) {
 				return totalSize, ErrInvalid
 			}
 			db.deleteFromDatabase(&dbItem{key: parts[1]})
-		} else if (parts[0][0] == 'f' || parts[0][0] == 'F') &&
+		} else if len(parts[0]) == 7 &&
+			(parts[0][0] == 'f' || parts[0][0] == 'F') &&
 			strings.ToLower(parts[0]) == "flushdb" {
 			db.keys = btreeNew(lessCtx(nil))
 			db.exps = btreeNew(lessCtx(&exctx{db}))
